@@ -1,255 +1,205 @@
-# 〩Beler • Alat Pembangun Kernel 4.19 (SDM845)
-# Sumber: https://github.com/awangunawan12332122-lab/android_kernel_xiaomi_sdm845_419/tree/17.0
-#
-# CARA PAKAI:
-#  - Simpan file ini di cabang DEFAULT (16.2).
-#  - Actions → Kernel 4.19 → Run workflow → "Gunakan alur kerja dari" = 16.2,
-#    kolom "Kernel • Branch sumber" = 17.0.
-#  - Kolom "Defconfig khusus" sebaiknya DIKOSONGKAN (otomatis).
-name: Kernel 4.19
+name: Kernel-4.19
 
 on:
   workflow_dispatch:
     inputs:
-      perangkat:
-        description: "Kernel • Perangkat target"
-        type: choice
-        default: beryllium
-        options: [beryllium, dipper, polaris, perseus, equuleus, ursa]
-      branch:
-        description: "Kernel • Branch sumber"
-        type: string
-        default: "17.0"
+      kernel_name:
+        description: 'Nama Kernel (Akhiran / Localversion)'
+        required: true
+        default: '-〩Beler'
+      kernel_version:
+        description: 'Versi Kernel (kosongkan untuk pakai bawaan source)'
+        required: false
+        default: ''
+      build_user:
+        description: 'Build User'
+        required: true
+        default: '〩Beler'
+      build_host:
+        description: 'Build Host'
+        required: true
+        default: 'Ubuntu'
       defconfig:
-        description: "Kernel • Defconfig khusus (kosong = otomatis)"
-        type: string
-        default: ""
-      lto:
-        description: "Kernel • Mode LTO"
-        type: choice
-        default: bawaan
-        options: [bawaan, none, thin, full]
-      nama_kernel:
-        description: "Kernel • Nama (LOCALVERSION)"
-        type: string
-        default: "Beler"
-      toolchain:
-        description: "Toolchain • Pilihan untuk 4.19"
-        type: choice
-        default: proton13
-        options: [proton13, aosp12]
-      rilis:
-        description: "Hasil • Publikasikan sebagai Rilis"
+        description: 'Target Defconfig'
+        required: true
+        default: 'beryllium_defconfig'
+      clean_build:
+        description: 'Clean Build (make mrproper, tetap pakai cache toolchain & ccache)'
         type: boolean
         default: false
+      force_redownload:
+        description: 'Download ulang Clang & GCC toolchain (abaikan cache toolchain)'
+        type: boolean
+        default: false
+  push:
+    branches:
+      - '17.0'
 
-permissions:
-  contents: write
-
-concurrency:
-  group: bangun-${{ inputs.branch }}-${{ inputs.perangkat }}
-  cancel-in-progress: true
+env:
+  ARCH: arm64
+  SUBARCH: arm64
+  TZ: Asia/Jakarta
+  KBUILD_BUILD_USER: 〩Beler
+  KBUILD_BUILD_HOST: Ubuntu
+  USE_CCACHE: 1
+  CCACHE_DIR: /tmp/ccache
 
 jobs:
-  bangun:
-    name: "Bangun • ${{ inputs.perangkat }} • ${{ inputs.toolchain }}"
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
-    env:
-      TC_AOSP: "https://github.com/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b"
-      TC_DIR: ${{ github.workspace }}/toolchain
-      OUT: out
-      PERANGKAT: ${{ inputs.perangkat }}
-      BRANCH: ${{ inputs.branch }}
-      DEFCONFIG_IN: ${{ inputs.defconfig }}
-      NAMA_KERNEL: ${{ inputs.nama_kernel }}
-      MODE_LTO: ${{ inputs.lto }}
-      TOOLCHAIN: ${{ inputs.toolchain }}
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 5G
-      CCACHE_COMPILERCHECK: content
-      CCACHE_BASEDIR: ${{ github.workspace }}
+  build-kernel:
+    name: Kernel-4.19
+    runs-on: ubuntu-latest
+
     steps:
-      # ── Persiapan ─────────────────────────────────────────────
-      - name: "Persiapan • Ambil sumber"
+      - name: Checkout Kernel Source
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.branch }}
+          ref: '17.0'
           fetch-depth: 1
 
-      - name: "Persiapan • Catat commit sumber"
-        run: echo "SHA_SUMBER=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-
-      - name: "Persiapan • Dependensi"
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq bc bison flex libssl-dev libelf-dev \
-            zip unzip cpio rsync ccache python-is-python3 \
-            binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
-
-      - name: "Persiapan • Cache toolchain"
-        id: cache_tc
-        uses: actions/cache@v4
+      - name: Checkout AnyKernel3
+        uses: actions/checkout@v4
         with:
-          path: toolchain
-          key: tc-${{ inputs.toolchain }}-v2
+          repository: osm0sis/AnyKernel3
+          path: AnyKernel3
 
-      - name: "Persiapan • Cache AnyKernel3"
-        id: cache_ak3
-        uses: actions/cache@v4
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache curl flex git \
+            libncurses5-dev libssl-dev libxml2-utils lld llvm \
+            python3 tar unzip wget zip zlib1g-dev
+
+      - name: Cache Clang & GCC Toolchain
+        id: cache-toolchain
+        uses: actions/cache@v5
         with:
-          path: ak3
-          key: ak3-master-v1
+          path: |
+            toolchain/clang
+            toolchain/gcc64
+            toolchain/gcc32
+          key: toolchain-sdm845-419-clang-r530567-gcc49-${{ inputs.force_redownload && github.run_id || 'v1' }}
+          restore-keys: |
+            toolchain-sdm845-419-clang-r530567-gcc49-
 
-      - name: "Persiapan • Cache ccache"
-        uses: actions/cache@v4
+      - name: Download Clang & GCC Toolchain (If Cache Miss)
+        if: steps.cache-toolchain.outputs.cache-hit != 'true'
+        run: |
+          rm -rf toolchain/clang toolchain/gcc64 toolchain/gcc32
+          mkdir -p toolchain/clang toolchain/gcc64 toolchain/gcc32
+          wget -q https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r530567.tar.gz -O clang.tar.gz
+          tar -xzf clang.tar.gz -C toolchain/clang
+          rm -f clang.tar.gz
+
+          git clone --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9 toolchain/gcc64
+          git clone --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9 toolchain/gcc32
+
+      - name: Cache ccache & Out Objects
+        uses: actions/cache@v5
         with:
-          path: .ccache
-          key: ccache-${{ inputs.perangkat }}-${{ inputs.toolchain }}-${{ env.SHA_SUMBER }}
-          restore-keys: ccache-${{ inputs.perangkat }}-${{ inputs.toolchain }}-
+          path: |
+            ${{ env.CCACHE_DIR }}
+            out
+          key: kbuild-out-ccache-17-0-${{ hashFiles('arch/arm64/configs/**') }}-${{ github.sha }}
+          restore-keys: |
+            kbuild-out-ccache-17-0-${{ hashFiles('arch/arm64/configs/**') }}-
+            kbuild-out-ccache-17-0-
 
-      # ── Toolchain 4.19 ────────────────────────────────────────
-      - name: "Toolchain • Siapkan (${{ inputs.toolchain }})"
-        if: steps.cache_tc.outputs.cache-hit != 'true'
+      - name: Configure Kernel Name, Version & Build Identity
         run: |
-          rm -rf "$TC_DIR"
-          case "$TOOLCHAIN" in
-            proton13)
-              if ! git clone --depth 1 --branch 20210522 https://github.com/kdrag0n/proton-clang "$TC_DIR"; then
-                rm -rf "$TC_DIR"
-                git clone --depth 1 https://github.com/kdrag0n/proton-clang "$TC_DIR"
-              fi ;;
-            aosp12)
-              git clone --depth 1 "$TC_AOSP" "$TC_DIR" ;;
-          esac
-          test -x "$TC_DIR/bin/clang" || { echo "::error::clang tidak ditemukan di toolchain"; exit 1; }
+          KERNEL_NAME="${{ github.event.inputs.kernel_name || '-〩Beler' }}"
+          DEFCONFIG="${{ github.event.inputs.defconfig || 'beryllium_defconfig' }}"
+          CUSTOM_VER="${{ github.event.inputs.kernel_version }}"
+          BUILD_USER="${{ github.event.inputs.build_user || env.KBUILD_BUILD_USER }}"
+          BUILD_HOST="${{ github.event.inputs.build_host || env.KBUILD_BUILD_HOST }}"
 
-      - name: "Toolchain • Verifikasi"
-        run: |
-          export PATH="$TC_DIR/bin:$PATH"
-          clang --version | head -n 1
-          ld.lld --version | head -n 1
+          if [ -n "$CUSTOM_VER" ]; then
+            VERSION_PART=$(echo "$CUSTOM_VER" | cut -d. -f1)
+            PATCHLEVEL_PART=$(echo "$CUSTOM_VER" | cut -d. -f2)
+            SUBLEVEL_PART=$(echo "$CUSTOM_VER" | cut -d. -f3)
+            EXTRAVERSION_PART=$(echo "$CUSTOM_VER" | sed -n 's/^[0-9]\+\.[0-9]\+\.[0-9]\+//p')
 
-      # ── Kernel 4.19 ───────────────────────────────────────────
-      - name: "Kernel • Konfigurasi (defconfig + LTO)"
-        run: |
-          export PATH="$TC_DIR/bin:$PATH"
-          CFG="$DEFCONFIG_IN"
-          case "$CFG" in
-            *" "*) : ;;
-            "") : ;;
-            *)
-              if [ ! -f "arch/arm64/configs/$CFG" ]; then
-                echo "::warning::Defconfig '$CFG' tidak ditemukan — memakai konfigurasi otomatis"
-                CFG=""
-              fi ;;
-          esac
-          if [ -z "$CFG" ]; then
-            CFG="vendor/sdm845-perf_defconfig vendor/xiaomi/sdm845-common.config vendor/xiaomi/$PERANGKAT.config"
+            [ -n "$VERSION_PART" ] && sed -i "s/^VERSION =.*/VERSION = ${VERSION_PART}/" Makefile
+            [ -n "$PATCHLEVEL_PART" ] && sed -i "s/^PATCHLEVEL =.*/PATCHLEVEL = ${PATCHLEVEL_PART}/" Makefile
+            if [ -n "$SUBLEVEL_PART" ]; then
+              sed -i "s/^SUBLEVEL =.*/SUBLEVEL = ${SUBLEVEL_PART}/" Makefile
+            fi
+            sed -i "s/^EXTRAVERSION =.*/EXTRAVERSION = ${EXTRAVERSION_PART}/" Makefile
           fi
-          echo "DEFCONFIG=$CFG" >> "$GITHUB_ENV"
-          make O="$OUT" ARCH=arm64 CC=clang $CFG
-          NAMA="$(printf '%s' "$NAMA_KERNEL" | tr -cd 'A-Za-z0-9._-')"
-          [ -n "$NAMA" ] || NAMA="Beler"
-          echo "NAMA_KERNEL=$NAMA" >> "$GITHUB_ENV"
-          scripts/config --file "$OUT/.config" \
-            --set-str LOCALVERSION "-$NAMA" --disable LOCALVERSION_AUTO
-          case "$MODE_LTO" in
-            none) scripts/config --file "$OUT/.config" -d LTO_CLANG -d LTO_CLANG_THIN -d LTO_CLANG_FULL -d CFI_CLANG ;;
-            thin) scripts/config --file "$OUT/.config" -e LTO_CLANG -e LTO_CLANG_THIN -d LTO_CLANG_FULL ;;
-            full) scripts/config --file "$OUT/.config" -e LTO_CLANG -d LTO_CLANG_THIN -e LTO_CLANG_FULL ;;
-            *)    echo "LTO: bawaan sumber (LTO + CFI aktif)" ;;
-          esac
-          make O="$OUT" ARCH=arm64 CC=clang olddefconfig
 
-      - name: "Kernel • Bangun"
+          sed -i "s/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=\"${KERNEL_NAME}\"/" "arch/arm64/configs/${DEFCONFIG}" || echo "CONFIG_LOCALVERSION=\"${KERNEL_NAME}\"" >> "arch/arm64/configs/${DEFCONFIG}"
+
+          echo "KERNEL_NAME=${KERNEL_NAME}" >> $GITHUB_ENV
+          echo "KBUILD_BUILD_USER=${BUILD_USER}" >> $GITHUB_ENV
+          echo "KBUILD_BUILD_HOST=${BUILD_HOST}" >> $GITHUB_ENV
+
+      - name: Compile Kernel
         run: |
-          export PATH="$TC_DIR/bin:$PATH"
-          ccache -z
-          make -j"$(nproc)" O="$OUT" ARCH=arm64 \
-            CC="ccache clang" CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            LD=ld.lld AR=llvm-ar NM=llvm-nm \
-            OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip
+          export PATH="$PWD/toolchain/clang/bin:$PWD/toolchain/gcc64/bin:$PWD/toolchain/gcc32/bin:$PATH"
+          DEFCONFIG="${{ github.event.inputs.defconfig || 'beryllium_defconfig' }}"
+          ccache -M 4G
 
-      - name: "Kernel • Statistik ccache"
-        run: ccache -s
-
-      - name: "Kernel • Verifikasi nama & image"
-        run: |
-          IMG="$OUT/arch/arm64/boot/Image.gz-dtb"
-          if [ ! -f "$IMG" ]; then
-            echo "::error::Image.gz-dtb tidak ditemukan"
-            exit 1
+          if [ "${{ github.event.inputs.clean_build }}" == "true" ]; then
+            make O=out mrproper
           fi
-          VERSI="$(cat "$OUT/include/config/kernel.release")"
-          UKURAN="$(du -h "$IMG" | cut -f1)"
-          echo "VERSI=$VERSI" >> "$GITHUB_ENV"
-          echo "UKURAN=$UKURAN" >> "$GITHUB_ENV"
-          echo "Terverifikasi: $VERSI • $UKURAN"
 
-      # ── AnyKernel3 ────────────────────────────────────────────
-      - name: "AnyKernel3 • Ambil (bila belum cache)"
-        if: steps.cache_ak3.outputs.cache-hit != 'true'
+          make O=out ARCH=arm64 $DEFCONFIG
+
+          make -j$(nproc --all) O=out \
+            ARCH=arm64 \
+            KBUILD_BUILD_USER="${KBUILD_BUILD_USER}" \
+            KBUILD_BUILD_HOST="${KBUILD_BUILD_HOST}" \
+            CC="ccache clang" \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            LD=ld.lld \
+            Image.gz-dtb dtbo.img
+
+      - name: Package Flashable Zip (AnyKernel3)
         run: |
-          git clone --depth 1 https://github.com/osm0sis/AnyKernel3 ak3
-          rm -rf ak3/.git
+          KERNEL_VER=$(make -s kernelversion)
+          echo "KERNEL_VER=${KERNEL_VER}" >> $GITHUB_ENV
+          ZIP_NAME="Kernel-4.19-${KERNEL_VER}${KERNEL_NAME}-beryllium-$(date +%Y%m%d-%H%M).zip"
+          echo "ZIP_NAME=${ZIP_NAME}" >> $GITHUB_ENV
 
-      - name: "AnyKernel3 • Kemas zip"
-        run: |
-          cp "$OUT/arch/arm64/boot/Image.gz-dtb" ak3/
-          cd ak3
-          sed -i "s|^kernel.string=.*|kernel.string=$NAMA_KERNEL 4.19 ($PERANGKAT) by 〩Beler|" anykernel.sh
-          sed -i "s|^device.name1=.*|device.name1=$PERANGKAT|" anykernel.sh
-          sed -i "s|^do.devicecheck=.*|do.devicecheck=1|" anykernel.sh
-          sed -i "s|^do.systemless=.*|do.systemless=0|" anykernel.sh
-          sed -i "s|^is_slot_device=.*|is_slot_device=auto|" anykernel.sh
-          sed -i "s|^block=.*|block=/dev/block/bootdevice/by-name/boot;|" anykernel.sh
-          TANGGAL="$(date +%Y%m%d-%H%M)"
-          ZIP="〩Beler-Kernel-4.19-$PERANGKAT-$TANGGAL.zip"
-          zip -r9 "../$ZIP" . >/dev/null
-          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+          cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
+          if [ -f out/arch/arm64/boot/dtbo.img ]; then
+            cp out/arch/arm64/boot/dtbo.img AnyKernel3/
+          fi
 
-      # ── Hasil ─────────────────────────────────────────────────
-      - name: "Hasil • Unggah artefak"
+          cd AnyKernel3
+          rm -rf .git README.md
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel.sh
+          sed -i 's/block=\/dev\/block\/platform\/omap\/omap_hsmmc.0\/by-name\/boot;/block=auto;/g' anykernel.sh
+          sed -i 's/is_slot_device=0;/is_slot_device=auto;/g' anykernel.sh
+          zip -r9 "../${ZIP_NAME}" ./*
+
+      - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-419-${{ inputs.perangkat }}
-          path: ${{ env.ZIP }}
-          retention-days: 14
-          compression-level: 0
+          name: ${{ env.ZIP_NAME }}
+          path: ${{ env.ZIP_NAME }}
+          retention-days: 7
 
-      - name: "Hasil • Rilis (opsional)"
-        if: ${{ inputs.rilis }}
+      - name: Create GitHub Release
+        if: github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: kernel-${{ github.run_number }}
-          name: "〩Beler • ${{ env.VERSI }}"
-          files: ${{ env.ZIP }}
+          tag_name: Kernel-4.19-${{ env.KERNEL_VER }}-${{ github.run_number }}
+          name: Kernel-4.19 ${{ env.KERNEL_VER}}${{ env.KERNEL_NAME }} (#${{ github.run_number }})
+          files: ${{ env.ZIP_NAME }}
           body: |
-            Perangkat : ${{ inputs.perangkat }}
-            Branch    : ${{ inputs.branch }}
-            Defconfig : ${{ env.DEFCONFIG }}
-            Toolchain : ${{ inputs.toolchain }}
-            LTO       : ${{ inputs.lto }}
-            Commit    : ${{ env.SHA_SUMBER }}
-
-      - name: "Hasil • Ringkasan"
-        if: success()
-        run: |
-          {
-            echo "## 〩Beler • Bangun Kernel 4.19"
-            echo ""
-            echo "| Item | Nilai |"
-            echo "|---|---|"
-            echo "| Perangkat | $PERANGKAT |"
-            echo "| Branch | $BRANCH |"
-            echo "| Versi kernel | $VERSI |"
-            echo "| Defconfig | $DEFCONFIG |"
-            echo "| Toolchain | $TOOLCHAIN |"
-            echo "| LTO | $MODE_LTO |"
-            echo "| Ukuran image | $UKURAN |"
-            echo "| Paket | $ZIP |"
-            echo "| Commit sumber | ${SHA_SUMBER:0:12} |"
-          } >> "$GITHUB_STEP_SUMMARY"
+            - **Device**: POCOPHONE F1 (`beryllium`)
+            - **Branch**: `17.0`
+            - **Version**: `${{ env.KERNEL_VER }}`
+            - **Localversion**: `${{ env.KERNEL_NAME }}`
+            - **User / Host**: `${{ env.KBUILD_BUILD_USER }}@${{ env.KBUILD_BUILD_HOST }}`
+            - **Developer**: `〩Beler`
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
