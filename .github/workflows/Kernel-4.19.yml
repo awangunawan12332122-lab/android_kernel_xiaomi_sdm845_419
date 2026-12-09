@@ -1,11 +1,11 @@
 # 〩Beler • Alat Pembangun Kernel 4.19 (SDM845)
 # Sumber: https://github.com/awangunawan12332122-lab/android_kernel_xiaomi_sdm845_419/tree/17.0
 #
-# CARA PAKAI (penting):
+# CARA PAKAI:
 #  - Simpan file ini di cabang DEFAULT (16.2).
 #  - Actions → Kernel 4.19 → Run workflow → "Gunakan alur kerja dari" = 16.2,
-#    kolom "Kernel • Branch sumber" = 17.0  → sumber yang dibangun tetap 17.0.
-#  - (Opsional) salin file ini ke cabang 17.0 bila ingin memilih 17.0 di dropdown.
+#    kolom "Kernel • Branch sumber" = 17.0.
+#  - Kolom "Defconfig khusus" sebaiknya DIKOSONGKAN (otomatis).
 name: Kernel 4.19
 
 on:
@@ -56,7 +56,6 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     env:
-      TC_PROTON: "https://github.com/kdrag0n/proton-clang/releases/download/20210522/proton-clang-20210522.tar.gz"
       TC_AOSP: "https://github.com/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b"
       TC_DIR: ${{ github.workspace }}/toolchain
       OUT: out
@@ -93,7 +92,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: toolchain
-          key: tc-${{ inputs.toolchain }}-v1
+          key: tc-${{ inputs.toolchain }}-v2
 
       - name: "Persiapan • Cache AnyKernel3"
         id: cache_ak3
@@ -113,11 +112,17 @@ jobs:
       - name: "Toolchain • Siapkan (${{ inputs.toolchain }})"
         if: steps.cache_tc.outputs.cache-hit != 'true'
         run: |
-          mkdir -p "$TC_DIR"
+          rm -rf "$TC_DIR"
           case "$TOOLCHAIN" in
-            proton13) curl -fL "$TC_PROTON" | tar -xz -C "$TC_DIR" --strip-components=1 ;;
-            aosp12)   git clone --depth 1 "$TC_AOSP" "$TC_DIR" ;;
+            proton13)
+              if ! git clone --depth 1 --branch 20210522 https://github.com/kdrag0n/proton-clang "$TC_DIR"; then
+                rm -rf "$TC_DIR"
+                git clone --depth 1 https://github.com/kdrag0n/proton-clang "$TC_DIR"
+              fi ;;
+            aosp12)
+              git clone --depth 1 "$TC_AOSP" "$TC_DIR" ;;
           esac
+          test -x "$TC_DIR/bin/clang" || { echo "::error::clang tidak ditemukan di toolchain"; exit 1; }
 
       - name: "Toolchain • Verifikasi"
         run: |
@@ -130,6 +135,15 @@ jobs:
         run: |
           export PATH="$TC_DIR/bin:$PATH"
           CFG="$DEFCONFIG_IN"
+          case "$CFG" in
+            *" "*) : ;;
+            "") : ;;
+            *)
+              if [ ! -f "arch/arm64/configs/$CFG" ]; then
+                echo "::warning::Defconfig '$CFG' tidak ditemukan — memakai konfigurasi otomatis"
+                CFG=""
+              fi ;;
+          esac
           if [ -z "$CFG" ]; then
             CFG="vendor/sdm845-perf_defconfig vendor/xiaomi/sdm845-common.config vendor/xiaomi/$PERANGKAT.config"
           fi
