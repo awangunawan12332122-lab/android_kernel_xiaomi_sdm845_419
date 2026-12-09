@@ -1,3 +1,11 @@
+# 〩Beler • Alat Pembangun Kernel 4.19 (SDM845)
+# Sumber: https://github.com/awangunawan12332122-lab/android_kernel_xiaomi_sdm845_419/tree/17.0
+#
+# CARA PAKAI (penting):
+#  - Simpan file ini di cabang DEFAULT (16.2).
+#  - Actions → Kernel 4.19 → Run workflow → "Gunakan alur kerja dari" = 16.2,
+#    kolom "Kernel • Branch sumber" = 17.0  → sumber yang dibangun tetap 17.0.
+#  - (Opsional) salin file ini ke cabang 17.0 bila ingin memilih 17.0 di dropdown.
 name: Kernel 4.19
 
 on:
@@ -70,6 +78,9 @@ jobs:
           ref: ${{ inputs.branch }}
           fetch-depth: 1
 
+      - name: "Persiapan • Catat commit sumber"
+        run: echo "SHA_SUMBER=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
       - name: "Persiapan • Dependensi"
         run: |
           sudo apt-get update -qq
@@ -95,7 +106,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ccache
-          key: ccache-${{ inputs.perangkat }}-${{ inputs.toolchain }}-${{ github.sha }}
+          key: ccache-${{ inputs.perangkat }}-${{ inputs.toolchain }}-${{ env.SHA_SUMBER }}
           restore-keys: ccache-${{ inputs.perangkat }}-${{ inputs.toolchain }}-
 
       # ── Toolchain 4.19 ────────────────────────────────────────
@@ -208,7 +219,7 @@ jobs:
             Defconfig : ${{ env.DEFCONFIG }}
             Toolchain : ${{ inputs.toolchain }}
             LTO       : ${{ inputs.lto }}
-            Commit    : ${{ github.sha }}
+            Commit    : ${{ env.SHA_SUMBER }}
 
       - name: "Hasil • Ringkasan"
         if: success()
@@ -226,5 +237,5 @@ jobs:
             echo "| LTO | $MODE_LTO |"
             echo "| Ukuran image | $UKURAN |"
             echo "| Paket | $ZIP |"
-            echo "| Commit | ${GITHUB_SHA:0:12} |"
+            echo "| Commit sumber | ${SHA_SUMBER:0:12} |"
           } >> "$GITHUB_STEP_SUMMARY"
