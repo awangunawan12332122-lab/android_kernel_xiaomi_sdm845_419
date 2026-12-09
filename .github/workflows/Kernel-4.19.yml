@@ -23,6 +23,14 @@ on:
         description: 'Target Defconfig'
         required: true
         default: 'beryllium_defconfig'
+      lto_mode:
+        description: 'Mode LTO (none / thin / full)'
+        type: choice
+        options:
+          - none
+          - thin
+          - full
+        default: thin
       clean_build:
         description: 'Clean Build (make mrproper, tetap pakai cache toolchain & ccache)'
         type: boolean
@@ -100,18 +108,21 @@ jobs:
           path: |
             ${{ env.CCACHE_DIR }}
             out
-          key: kbuild-out-ccache-17-0-${{ hashFiles('arch/arm64/configs/**') }}-${{ github.sha }}
+          key: kbuild-out-ccache-17-0-${{ inputs.lto_mode || 'thin' }}-${{ hashFiles('arch/arm64/configs/**') }}-${{ github.sha }}
           restore-keys: |
-            kbuild-out-ccache-17-0-${{ hashFiles('arch/arm64/configs/**') }}-
+            kbuild-out-ccache-17-0-${{ inputs.lto_mode || 'thin' }}-${{ hashFiles('arch/arm64/configs/**') }}-
+            kbuild-out-ccache-17-0-${{ inputs.lto_mode || 'thin' }}-
             kbuild-out-ccache-17-0-
 
-      - name: Configure Kernel Name, Version & Build Identity
+      - name: Configure Kernel Name, Version, LTO & Build Identity
         run: |
           KERNEL_NAME="${{ github.event.inputs.kernel_name || '-〩Beler' }}"
           DEFCONFIG="${{ github.event.inputs.defconfig || 'beryllium_defconfig' }}"
           CUSTOM_VER="${{ github.event.inputs.kernel_version }}"
+          LTO_MODE="${{ github.event.inputs.lto_mode || 'thin' }}"
           BUILD_USER="${{ github.event.inputs.build_user || env.KBUILD_BUILD_USER }}"
           BUILD_HOST="${{ github.event.inputs.build_host || env.KBUILD_BUILD_HOST }}"
+          CFG_FILE="arch/arm64/configs/${DEFCONFIG}"
 
           if [ -n "$CUSTOM_VER" ]; then
             VERSION_PART=$(echo "$CUSTOM_VER" | cut -d. -f1)
@@ -127,9 +138,40 @@ jobs:
             sed -i "s/^EXTRAVERSION =.*/EXTRAVERSION = ${EXTRAVERSION_PART}/" Makefile
           fi
 
-          sed -i "s/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=\"${KERNEL_NAME}\"/" "arch/arm64/configs/${DEFCONFIG}" || echo "CONFIG_LOCALVERSION=\"${KERNEL_NAME}\"" >> "arch/arm64/configs/${DEFCONFIG}"
+          sed -i '/^CONFIG_LTO=/d;/^CONFIG_LTO_NONE=/d;/^CONFIG_LTO_CLANG=/d;/^CONFIG_LTO_CLANG_THIN=/d;/^CONFIG_LTO_CLANG_FULL=/d;/^CONFIG_THINLTO=/d' "$CFG_FILE"
+
+          case "$LTO_MODE" in
+            thin)
+              cat << 'EOF' >> "$CFG_FILE"
+CONFIG_LTO=y
+CONFIG_LTO_CLANG=y
+CONFIG_LTO_CLANG_THIN=y
+CONFIG_THINLTO=y
+EOF
+              ;;
+            full)
+              cat << 'EOF' >> "$CFG_FILE"
+CONFIG_LTO=y
+CONFIG_LTO_CLANG=y
+CONFIG_LTO_CLANG_FULL=y
+CONFIG_THINLTO=n
+EOF
+              ;;
+            none|*)
+              cat << 'EOF' >> "$CFG_FILE"
+CONFIG_LTO=n
+CONFIG_LTO_CLANG=n
+CONFIG_LTO_CLANG_THIN=n
+CONFIG_LTO_CLANG_FULL=n
+CONFIG_THINLTO=n
+EOF
+              ;;
+          esac
+
+          sed -i "s/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=\"${KERNEL_NAME}\"/" "$CFG_FILE" || echo "CONFIG_LOCALVERSION=\"${KERNEL_NAME}\"" >> "$CFG_FILE"
 
           echo "KERNEL_NAME=${KERNEL_NAME}" >> $GITHUB_ENV
+          echo "LTO_MODE=${LTO_MODE}" >> $GITHUB_ENV
           echo "KBUILD_BUILD_USER=${BUILD_USER}" >> $GITHUB_ENV
           echo "KBUILD_BUILD_HOST=${BUILD_HOST}" >> $GITHUB_ENV
 
@@ -199,6 +241,7 @@ jobs:
             - **Branch**: `17.0`
             - **Version**: `${{ env.KERNEL_VER }}`
             - **Localversion**: `${{ env.KERNEL_NAME }}`
+            - **LTO**: `${{ env.LTO_MODE }}`
             - **User / Host**: `${{ env.KBUILD_BUILD_USER }}@${{ env.KBUILD_BUILD_HOST }}`
             - **Developer**: `〩Beler`
         env:
